@@ -1,0 +1,267 @@
+﻿// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src\hooks\usePowerShellBridge.ts
+
+import { useEffect, useRef, useState } from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+
+import type {
+  ClipboardPayload,
+  HistoryItem,
+  RunPowerShellResult,
+} from "../types/bridge";
+
+import {
+  escapeForPowerShellSingleQuotedString,
+  makeId,
+  normalizeClipboardText,
+} from "../utils/clipboard";
+
+import {
+  formatRunResult,
+  getClipboardOutputText,
+  isPowerShellCandidate,
+  normalizeCommand,
+} from "../utils/powershell";
+
+const CLIPBOARD_EVENT_NAME = "clipboard_update";
+const RUN_POWERSHELL_COMMAND = "run_powershell";
+
+type UsePowerShellBridgeResult = {
+  history: HistoryItem[];
+  selectedCommand: string;
+  setSelectedCommand: React.Dispatch<React.SetStateAction<string>>;
+  autoRun: boolean;
+  setAutoRun: React.Dispatch<React.SetStateAction<boolean>>;
+  isExecutingManual: boolean;
+  lastOutput: string;
+  writeToClipboard: (text: string, markAsInternal?: boolean) => Promise<void>;
+  handleUse: (text: string) => Promise<void>;
+  handleExecuteManual: () => Promise<void>;
+  executeCommandForItem: (itemId: string, commandText: string) => Promise<void>;
+};
+
+export function usePowerShellBridge(): UsePowerShellBridgeResult {
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [selectedCommand, setSelectedCommand] = useState<string>("");
+  const [autoRun, setAutoRun] = useState<boolean>(false);
+  const [isExecutingManual, setIsExecutingManual] = useState<boolean>(false);
+  const [lastOutput, setLastOutput] = useState<string>("");
+
+  const autoRunInFlightRef = useRef<Set<string>>(new Set());
+  const internalClipboardValuesRef = useRef<Set<string>>(new Set());
+  const clipboardEventQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  async function writeToClipboard(
+    text: string,
+    markAsInternal = false,
+  ): Promise<void> {
+    const normalized = normalizeClipboardText(text);
+    if (!normalized) return;
+
+    if (markAsInternal) {
+      internalClipboardValuesRef.current.add(normalized);
+    }
+
+    try {
+      const escaped = escapeForPowerShellSingleQuotedString(normalized);
+      const copyScript = `$bridgeIaClipboardText = '${escaped}'; Set-Clipboard -Value $bridgeIaClipboardText`;
+
+      await invoke<RunPowerShellResult>(RUN_POWERSHELL_COMMAND, {
+        script: copyScript,
+      });
+    } catch (error) {
+      if (markAsInternal) {
+        internalClipboardValuesRef.current.delete(normalized);
+      }
+
+      throw error;
+    }
+  }
+
+  function isInternalClipboardEcho(text: string): boolean {
+    const normalized = normalizeClipboardText(text);
+    if (!normalized) return false;
+    if (!internalClipboardValuesRef.current.has(normalized)) return false;
+
+    internalClipboardValuesRef.current.delete(normalized);
+    return true;
+  }
+
+  async function executeCommandForItem(
+    itemId: string,
+    commandText: string,
+  ): Promise<void> {
+    const normalized = normalizeCommand(commandText).trim();
+    if (!normalized || autoRunInFlightRef.current.has(itemId)) return;
+
+    autoRunInFlightRef.current.add(itemId);
+
+    setHistory((prev) =>
+      prev.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              executionStatus: "running",
+              executionResult: "",
+            }
+          : item,
+      ),
+    );
+
+    try {
+      const result = await invoke<RunPowerShellResult>(RUN_POWERSHELL_COMMAND, {
+        script: normalized,
+      });
+
+      const formatted = formatRunResult(result);
+      const clipboardOutput = getClipboardOutputText(result);
+
+      setHistory((prev) =>
+        prev.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                executionStatus: "success",
+                executionResult: formatted,
+              }
+            : item,
+        ),
+      );
+
+      setLastOutput(formatted);
+
+      if (clipboardOutput) {
+        await writeToClipboard(clipboardOutput, true);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+
+      setHistory((prev) =>
+        prev.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                executionStatus: "error",
+                executionResult: message,
+              }
+            : item,
+        ),
+      );
+    } finally {
+      autoRunInFlightRef.current.delete(itemId);
+    }
+  }
+
+  async function handleUse(text: string): Promise<void> {
+    const normalized = normalizeCommand(text);
+    setSelectedCommand(normalized);
+    await writeToClipboard(normalized, true);
+  }
+
+  async function handleExecuteManual(): Promise<void> {
+    const normalized = normalizeCommand(selectedCommand).trim();
+    if (!normalized) return;
+
+    setIsExecutingManual(true);
+
+    try {
+      const result = await invoke<RunPowerShellResult>(RUN_POWERSHELL_COMMAND, {
+        script: normalized,
+      });
+
+      const formatted = formatRunResult(result);
+      const clipboardOutput = getClipboardOutputText(result);
+
+      setLastOutput(formatted);
+
+      if (clipboardOutput) {
+        await writeToClipboard(clipboardOutput, true);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setLastOutput(message);
+    } finally {
+      setIsExecutingManual(false);
+    }
+  }
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | undefined;
+
+    const processClipboardEvent = async (
+      payload: ClipboardPayload | undefined,
+    ): Promise<void> => {
+      const rawText = payload?.text ?? "";
+      const trimmed = normalizeClipboardText(rawText);
+
+      if (!trimmed || isInternalClipboardEcho(trimmed)) {
+        return;
+      }
+
+      const candidate = isPowerShellCandidate(trimmed);
+
+      const newItem: HistoryItem = {
+        id: makeId(),
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+        isCandidate: candidate,
+        autoExecuted: false,
+        executionStatus: "idle",
+        executionResult: "",
+      };
+
+      setHistory((prev) => [newItem, ...prev]);
+
+      if (candidate) {
+        setSelectedCommand(normalizeCommand(trimmed));
+      }
+
+      if (candidate && autoRun) {
+        const autoRunItem: HistoryItem = {
+          ...newItem,
+          autoExecuted: true,
+        };
+
+        setHistory((prev) => [
+          autoRunItem,
+          ...prev.filter((item) => item.id !== newItem.id),
+        ]);
+
+        await executeCommandForItem(autoRunItem.id, autoRunItem.text);
+      }
+    };
+
+    const setup = async (): Promise<void> => {
+      unlisten = await listen<ClipboardPayload>(
+        CLIPBOARD_EVENT_NAME,
+        (event) => {
+          clipboardEventQueueRef.current = clipboardEventQueueRef.current
+            .catch(() => {
+              return;
+            })
+            .then(() => processClipboardEvent(event.payload));
+        },
+      );
+    };
+
+    void setup();
+
+    return () => {
+      if (unlisten) void unlisten();
+    };
+  }, [autoRun]);
+
+  return {
+    history,
+    selectedCommand,
+    setSelectedCommand,
+    autoRun,
+    setAutoRun,
+    isExecutingManual,
+    lastOutput,
+    writeToClipboard,
+    handleUse,
+    handleExecuteManual,
+    executeCommandForItem,
+  };
+}
