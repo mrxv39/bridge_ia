@@ -1,4 +1,4 @@
-// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src-tauri\src\powershell_runner.rs
+﻿// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src-tauri\src\powershell_runner.rs
 
 use std::env;
 use std::fs;
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const COMMAND_TIMEOUT_MS: u64 = 15_000;
 const POLL_INTERVAL_MS: u64 = 100;
+const MAX_OUTPUT_BYTES: usize = 200_000;
 const POWERSHELL_EXE: &str = "powershell.exe";
 
 fn build_temp_script_path() -> Result<PathBuf, String> {
@@ -44,22 +45,51 @@ fn build_script_bytes_with_utf8_bom(script_content: &str) -> Vec<u8> {
     bytes
 }
 
-fn normalize_output(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .replace("\r\n", "\n")
-        .trim()
-        .to_string()
+fn truncate_utf8_bytes(bytes: &[u8], max_bytes: usize) -> (String, bool) {
+    if bytes.len() <= max_bytes {
+        return (String::from_utf8_lossy(bytes).to_string(), false);
+    }
+
+    let mut end = max_bytes.min(bytes.len());
+
+    while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
+        end -= 1;
+    }
+
+    let truncated = String::from_utf8_lossy(&bytes[..end]).to_string();
+    (truncated, true)
+}
+
+fn normalize_output(bytes: &[u8], stream_name: &str) -> String {
+    let (text, was_truncated) = truncate_utf8_bytes(bytes, MAX_OUTPUT_BYTES);
+
+    let normalized = text.replace("\r\n", "\n").trim().to_string();
+
+    if was_truncated {
+        let notice = format!(
+            "[{} truncado: salida recortada a {} bytes]",
+            stream_name, MAX_OUTPUT_BYTES
+        );
+
+        if normalized.is_empty() {
+            notice
+        } else {
+            format!("{normalized}\n\n{notice}")
+        }
+    } else {
+        normalized
+    }
 }
 
 fn timeout_message() -> String {
     format!(
-        "El comando excedi\u{00F3} el tiempo m\u{00E1}ximo permitido de {} segundos y fue cancelado.",
+        "El comando excedió el tiempo máximo permitido de {} segundos y fue cancelado.",
         COMMAND_TIMEOUT_MS / 1000
     )
 }
 
 fn empty_command_message() -> String {
-    "El comando PowerShell est\u{00E1} vac\u{00ED}o.".to_string()
+    "El comando PowerShell está vacío.".to_string()
 }
 
 fn spawn_powershell(script_path: &PathBuf) -> Result<std::process::Child, String> {
@@ -84,14 +114,14 @@ fn build_timeout_result(
     child: &mut std::process::Child,
     temp_path: &PathBuf,
     started_at: Instant,
-) -> Result<(String, String, i32, u128), String> {
+) -> (String, String, i32, u128) {
     let _ = child.kill();
     let _ = child.wait();
     let _ = fs::remove_file(temp_path);
 
     let duration_ms = started_at.elapsed().as_millis();
 
-    Ok(("".to_string(), timeout_message(), -2, duration_ms))
+    ("".to_string(), timeout_message(), -2, duration_ms)
 }
 
 fn build_success_result(
@@ -106,8 +136,8 @@ fn build_success_result(
     let _ = fs::remove_file(temp_path);
 
     let duration_ms = started_at.elapsed().as_millis();
-    let stdout = normalize_output(&output.stdout);
-    let stderr = normalize_output(&output.stderr);
+    let stdout = normalize_output(&output.stdout, "stdout");
+    let stderr = normalize_output(&output.stderr, "stderr");
     let exit_code = output.status.code().unwrap_or(-1);
 
     Ok((stdout, stderr, exit_code, duration_ms))
@@ -138,7 +168,7 @@ pub fn run_powershell(script: String) -> Result<(String, String, i32, u128), Str
             }
             Ok(None) => {
                 if started_at.elapsed() >= Duration::from_millis(COMMAND_TIMEOUT_MS) {
-                    return build_timeout_result(&mut child, &temp_path, started_at);
+                    return Ok(build_timeout_result(&mut child, &temp_path, started_at));
                 }
 
                 thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));

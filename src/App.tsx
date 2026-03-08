@@ -1,4 +1,4 @@
-﻿// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src\App.tsx
+// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src\App.tsx
 
 import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -31,17 +31,26 @@ import {
 
 const CLIPBOARD_EVENT_NAME = "clipboard_update";
 const RUN_POWERSHELL_COMMAND = "run_powershell";
+const GET_CONVERSATION_BRIDGE_ENABLED_COMMAND = "get_conversation_bridge_enabled";
+const SET_CONVERSATION_BRIDGE_ENABLED_COMMAND = "set_conversation_bridge_enabled";
 
 export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [selectedCommand, setSelectedCommand] = useState<string>("");
   const [autoRun, setAutoRun] = useState<boolean>(false);
+  const [conversationBridgeEnabled, setConversationBridgeEnabled] =
+    useState<boolean>(false);
   const [isExecutingManual, setIsExecutingManual] = useState<boolean>(false);
   const [lastOutput, setLastOutput] = useState<string>("");
 
   const autoRunInFlightRef = useRef<Set<string>>(new Set());
   const internalClipboardValuesRef = useRef<Set<string>>(new Set());
   const clipboardEventQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  async function syncConversationBridgeEnabled(enabled: boolean): Promise<void> {
+    await invoke(SET_CONVERSATION_BRIDGE_ENABLED_COMMAND, { enabled });
+    setConversationBridgeEnabled(enabled);
+  }
 
   async function writeToClipboard(
     text: string,
@@ -176,6 +185,30 @@ export default function App() {
   }
 
   useEffect(() => {
+    let isMounted = true;
+
+    const loadConversationBridgeState = async (): Promise<void> => {
+      try {
+        const enabled = await invoke<boolean>(
+          GET_CONVERSATION_BRIDGE_ENABLED_COMMAND,
+        );
+
+        if (isMounted) {
+          setConversationBridgeEnabled(enabled);
+        }
+      } catch (error) {
+        console.error("Failed to load conversation bridge state:", error);
+      }
+    };
+
+    void loadConversationBridgeState();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let unlisten: UnlistenFn | undefined;
 
     const processClipboardEvent = async (
@@ -243,7 +276,14 @@ export default function App() {
 
   return (
     <main className="app-shell">
-      <TopBar autoRun={autoRun} onToggleAutoRun={setAutoRun} />
+      <TopBar
+        autoRun={autoRun}
+        onToggleAutoRun={setAutoRun}
+        conversationBridgeEnabled={conversationBridgeEnabled}
+        onToggleConversationBridge={(value) => {
+          void syncConversationBridgeEnabled(value);
+        }}
+      />
 
       <CurrentCommandPanel
         selectedCommand={selectedCommand}

@@ -19,6 +19,7 @@ let clipboardCallback: ((event: { payload: ClipboardPayload }) => void | Promise
 
 const listenMock = vi.fn();
 const invokeMock = vi.fn();
+let conversationBridgeEnabledMockValue = false;
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: (...args: unknown[]) => listenMock(...args),
@@ -46,36 +47,54 @@ async function emitClipboard(text: string): Promise<void> {
 beforeEach(() => {
   vi.clearAllMocks();
   clipboardCallback = null;
+  conversationBridgeEnabledMockValue = false;
 
   listenMock.mockImplementation(async (_eventName: string, cb: typeof clipboardCallback) => {
     clipboardCallback = cb;
     return () => {};
   });
 
-  invokeMock.mockImplementation(async (_commandName: string, payload: { script: string }) => {
-    if (payload.script.includes("Set-Clipboard")) {
-      return ["", "", 0, 1];
-    }
+  invokeMock.mockImplementation(
+    async (commandName: string, payload?: { script?: string; enabled?: boolean }) => {
+      if (commandName === "get_conversation_bridge_enabled") {
+        return conversationBridgeEnabledMockValue;
+      }
 
-    if (payload.script.includes("Get-Item C:\\archivo_que_no_existe_123.txt")) {
-      return [
-        "",
-        "Get-Item : Cannot find path 'C:\\archivo_que_no_existe_123.txt' because it does not exist.",
-        1,
-        5,
-      ];
-    }
+      if (commandName === "set_conversation_bridge_enabled") {
+        conversationBridgeEnabledMockValue = Boolean(payload?.enabled);
+        return null;
+      }
 
-    if (payload.script.includes("Write-Output")) {
-      return ["OUTPUT_OK", "", 0, 10];
-    }
+      if (commandName === "run_powershell") {
+        const script = payload?.script ?? "";
 
-    if (payload.script.includes("Get-Date")) {
-      return ["Sunday, March 8, 2026", "", 0, 12];
-    }
+        if (script.includes("Set-Clipboard")) {
+          return ["", "", 0, 1];
+        }
 
-    return ["OUTPUT_OK", "", 0, 10];
-  });
+        if (script.includes("Get-Item C:\\archivo_que_no_existe_123.txt")) {
+          return [
+            "",
+            "Get-Item : Cannot find path 'C:\\archivo_que_no_existe_123.txt' because it does not exist.",
+            1,
+            5,
+          ];
+        }
+
+        if (script.includes("Write-Output")) {
+          return ["OUTPUT_OK", "", 0, 10];
+        }
+
+        if (script.includes("Get-Date")) {
+          return ["Sunday, March 8, 2026", "", 0, 12];
+        }
+
+        return ["OUTPUT_OK", "", 0, 10];
+      }
+
+      return null;
+    },
+  );
 
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 });
@@ -85,7 +104,7 @@ afterEach(() => {
 });
 
 describe("Bridge IA Clipboard + PowerShell runner", () => {
-  it("renders the initial idle state", () => {
+  it("renders the initial idle state", async () => {
     render(<App />);
 
     expect(screen.getByText("Bridge IA")).toBeTruthy();
@@ -105,6 +124,14 @@ describe("Bridge IA Clipboard + PowerShell runner", () => {
 
     const autoRunCheckbox = screen.getByLabelText(/auto run detected clipboard command/i) as HTMLInputElement;
     expect(autoRunCheckbox.checked).toBe(false);
+
+    const conversationBridgeCheckbox = screen.getByLabelText(/enable gpt conversation bridge/i) as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("get_conversation_bridge_enabled");
+    });
+
+    expect(conversationBridgeCheckbox.checked).toBe(false);
   });
 
   it("toggles auto-run on and off from the checkbox", async () => {
@@ -120,6 +147,61 @@ describe("Bridge IA Clipboard + PowerShell runner", () => {
 
     await user.click(autoRunCheckbox);
     expect(autoRunCheckbox.checked).toBe(false);
+  });
+
+  it("loads conversation bridge toggle state from backend", async () => {
+    conversationBridgeEnabledMockValue = true;
+
+    render(<App />);
+
+    const conversationBridgeCheckbox = screen.getByLabelText(/enable gpt conversation bridge/i) as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("get_conversation_bridge_enabled");
+    });
+
+    await waitFor(() => {
+      expect(conversationBridgeCheckbox.checked).toBe(true);
+    });
+  });
+
+  it("toggles Enable GPT conversation bridge and syncs with invoke", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const conversationBridgeCheckbox = screen.getByLabelText(/enable gpt conversation bridge/i) as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("get_conversation_bridge_enabled");
+    });
+
+    expect(conversationBridgeCheckbox.checked).toBe(false);
+
+    await user.click(conversationBridgeCheckbox);
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "set_conversation_bridge_enabled",
+        expect.objectContaining({
+          enabled: true,
+        }),
+      );
+    });
+
+    expect(conversationBridgeCheckbox.checked).toBe(true);
+
+    await user.click(conversationBridgeCheckbox);
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "set_conversation_bridge_enabled",
+        expect.objectContaining({
+          enabled: false,
+        }),
+      );
+    });
+
+    expect(conversationBridgeCheckbox.checked).toBe(false);
   });
 
   it("detects a PowerShell command and adds to history", async () => {
@@ -274,4 +356,3 @@ describe("Bridge IA Clipboard + PowerShell runner", () => {
     expect(screen.getAllByText(/exit code:\s*1/i).length).toBeGreaterThan(0);
   });
 });
-
