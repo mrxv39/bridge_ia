@@ -1,5 +1,6 @@
 ﻿// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src-tauri\src\lib.rs
 
+mod agent_server;
 mod clipboard_listener;
 
 use std::env;
@@ -57,7 +58,7 @@ fn run_powershell(script: String) -> Result<(String, String, i32, u128), String>
     let trimmed = script.trim();
 
     if trimmed.is_empty() {
-        return Err("El comando PowerShell está vacío.".to_string());
+        return Err("El comando PowerShell estÃ¡ vacÃ­o.".to_string());
     }
 
     let started_at = Instant::now();
@@ -80,7 +81,6 @@ $OutputEncoding = $utf8NoBom\n\
         .args([
             "-NoLogo",
             "-NoProfile",
-            "-NonInteractive",
             "-ExecutionPolicy",
             "Bypass",
             "-OutputFormat",
@@ -122,6 +122,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             clipboard_listener::start_clipboard_listener(app.handle().clone());
+            agent_server::start_agent_server();
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())

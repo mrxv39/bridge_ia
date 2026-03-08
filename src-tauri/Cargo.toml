@@ -26,3 +26,4 @@ windows-sys = { version = "0.59", features = [
 ] }
 tauri-plugin-clipboard-manager = "2.3.2"
 base64 = "0.22.1"
+tiny_http = "0.12"

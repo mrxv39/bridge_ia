@@ -274,3 +274,4 @@ describe("Bridge IA Clipboard + PowerShell runner", () => {
     expect(screen.getAllByText(/exit code:\s*1/i).length).toBeGreaterThan(0);
   });
 });
+
