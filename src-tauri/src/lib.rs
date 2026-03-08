@@ -6,11 +6,8 @@ mod clipboard_listener;
 mod powershell_detector;
 mod powershell_runner;
 
-use bridge_state::{
-    get_conversation_bridge_enabled,
-    set_conversation_bridge_enabled,
-    BridgeState,
-};
+use agent_server::send_conversation_bridge_message;
+use bridge_state::{get_conversation_bridge_enabled, set_conversation_bridge_enabled, BridgeState};
 use powershell_detector::detect_powershell;
 use powershell_runner::run_powershell;
 
@@ -22,9 +19,7 @@ pub fn run() {
         .manage(bridge_state.clone())
         .setup(move |app| {
             clipboard_listener::start_clipboard_listener(app.handle().clone());
-            agent_server::start_agent_server(
-                bridge_state.conversation_bridge_enabled.clone()
-            );
+            agent_server::start_agent_server(bridge_state.conversation_bridge_enabled.clone());
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
@@ -33,7 +28,8 @@ pub fn run() {
             run_powershell,
             detect_powershell,
             set_conversation_bridge_enabled,
-            get_conversation_bridge_enabled
+            get_conversation_bridge_enabled,
+            send_conversation_bridge_message
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,21 +1,11 @@
-﻿// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src-tauri\src\powershell_detector.rs
+// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src-tauri\src\powershell_detector.rs
 
 fn is_powershell_candidate(text: &str) -> bool {
     let lower = text.to_lowercase();
 
     let keywords = [
-        "write-",
-        "get-",
-        "set-",
-        "new-",
-        "remove-",
-        "start-",
-        "stop-",
-        "invoke-",
-        "test-",
-        "cd ",
-        "ls ",
-        "dir ",
+        "write-", "get-", "set-", "new-", "remove-", "start-", "stop-", "invoke-", "test-", "cd ",
+        "ls ", "dir ",
     ];
 
     for keyword in keywords {
