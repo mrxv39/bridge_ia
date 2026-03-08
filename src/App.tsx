@@ -9,6 +9,7 @@ import TopBar from "./components/TopBar";
 import CurrentCommandPanel from "./components/CurrentCommandPanel";
 import OutputPanel from "./components/OutputPanel";
 import HistoryPanel from "./components/HistoryPanel";
+import ConversationBridgePanel from "./components/ConversationBridgePanel";
 
 import type {
   ClipboardPayload,
@@ -29,10 +30,14 @@ import {
   normalizeCommand,
 } from "./utils/powershell";
 
+import { useConversationBridge } from "./hooks/useConversationBridge";
+
 const CLIPBOARD_EVENT_NAME = "clipboard_update";
 const RUN_POWERSHELL_COMMAND = "run_powershell";
-const GET_CONVERSATION_BRIDGE_ENABLED_COMMAND = "get_conversation_bridge_enabled";
-const SET_CONVERSATION_BRIDGE_ENABLED_COMMAND = "set_conversation_bridge_enabled";
+const GET_CONVERSATION_BRIDGE_ENABLED_COMMAND =
+  "get_conversation_bridge_enabled";
+const SET_CONVERSATION_BRIDGE_ENABLED_COMMAND =
+  "set_conversation_bridge_enabled";
 
 export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -66,6 +71,7 @@ export default function App() {
     try {
       const escaped = escapeForPowerShellSingleQuotedString(normalized);
       const copyScript = `$bridgeIaClipboardText = '${escaped}'; Set-Clipboard -Value $bridgeIaClipboardText`;
+
       await invoke<RunPowerShellResult>(RUN_POWERSHELL_COMMAND, {
         script: copyScript,
       });
@@ -73,6 +79,7 @@ export default function App() {
       if (markAsInternal) {
         internalClipboardValuesRef.current.delete(normalized);
       }
+
       throw error;
     }
   }
@@ -184,6 +191,20 @@ export default function App() {
     }
   }
 
+  const {
+    conversationInput,
+    setConversationInput,
+    conversationMessages,
+    conversationError,
+    conversationElapsedMs,
+    isSendingConversation,
+    latestBridgeReply,
+    handleSendConversationManual,
+  } = useConversationBridge({
+    conversationBridgeEnabled,
+    writeToClipboard,
+  });
+
   useEffect(() => {
     let isMounted = true;
 
@@ -285,17 +306,40 @@ export default function App() {
         }}
       />
 
+      <ConversationBridgePanel
+        conversationBridgeEnabled={conversationBridgeEnabled}
+        conversationInput={conversationInput}
+        onChangeConversationInput={setConversationInput}
+        onSend={() => {
+          void handleSendConversationManual();
+        }}
+        onCopyReply={() => {
+          void writeToClipboard(latestBridgeReply, true);
+        }}
+        conversationMessages={conversationMessages}
+        conversationError={conversationError}
+        conversationElapsedMs={conversationElapsedMs}
+        isSendingConversation={isSendingConversation}
+        latestBridgeReply={latestBridgeReply}
+      />
+
       <CurrentCommandPanel
         selectedCommand={selectedCommand}
         isExecutingManual={isExecutingManual}
         onChangeSelectedCommand={setSelectedCommand}
-        onUse={() => handleUse(selectedCommand)}
-        onExecute={handleExecuteManual}
+        onUse={() => {
+          void handleUse(selectedCommand);
+        }}
+        onExecute={() => {
+          void handleExecuteManual();
+        }}
       />
 
       <OutputPanel
         lastOutput={lastOutput}
-        onCopyOutput={() => writeToClipboard(lastOutput, true)}
+        onCopyOutput={() => {
+          void writeToClipboard(lastOutput, true);
+        }}
       />
 
       <HistoryPanel
