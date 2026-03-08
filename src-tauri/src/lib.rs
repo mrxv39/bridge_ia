@@ -5,8 +5,12 @@ mod clipboard_listener;
 
 use std::env;
 use std::fs;
-use std::process::Command;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const COMMAND_TIMEOUT_MS: u64 = 15_000;
+const POLL_INTERVAL_MS: u64 = 100;
 
 fn is_powershell_candidate(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -53,6 +57,13 @@ fn build_temp_script_path() -> Result<std::path::PathBuf, String> {
     Ok(temp_path)
 }
 
+fn normalize_output(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string()
+}
+
 #[tauri::command]
 fn run_powershell(script: String) -> Result<(String, String, i32, u128), String> {
     let trimmed = script.trim();
@@ -77,7 +88,7 @@ $OutputEncoding = $utf8NoBom\n\
     fs::write(&temp_path, script_content)
         .map_err(|error| format!("No se pudo crear el script temporal: {error}"))?;
 
-    let output_result = Command::new("powershell.exe")
+    let mut child = Command::new("powershell.exe")
         .args([
             "-NoLogo",
             "-NoProfile",
@@ -88,28 +99,67 @@ $OutputEncoding = $utf8NoBom\n\
             "-File",
         ])
         .arg(&temp_path)
-        .output();
-
-    let _ = fs::remove_file(&temp_path);
-
-    let output = output_result
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| format!("No se pudo ejecutar powershell.exe: {error}"))?;
 
-    let duration_ms = started_at.elapsed().as_millis();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_status)) => {
+                let output = child
+                    .wait_with_output()
+                    .map_err(|error| format!("No se pudo leer la salida de powershell.exe: {error}"))?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout)
-        .replace("\r\n", "\n")
-        .trim()
-        .to_string();
+                let _ = fs::remove_file(&temp_path);
 
-    let stderr = String::from_utf8_lossy(&output.stderr)
-        .replace("\r\n", "\n")
-        .trim()
-        .to_string();
+                let duration_ms = started_at.elapsed().as_millis();
+                let stdout = normalize_output(&output.stdout);
+                let stderr = normalize_output(&output.stderr);
+                let exit_code = output.status.code().unwrap_or(-1);
 
-    let exit_code = output.status.code().unwrap_or(-1);
+                return Ok((stdout, stderr, exit_code, duration_ms));
+            }
+            Ok(None) => {
+                if started_at.elapsed() >= Duration::from_millis(COMMAND_TIMEOUT_MS) {
+                    let _ = child.kill();
 
-    Ok((stdout, stderr, exit_code, duration_ms))
+                    let output = child
+                        .wait_with_output()
+                        .map_err(|error| format!("No se pudo finalizar powershell.exe tras timeout: {error}"))?;
+
+                    let _ = fs::remove_file(&temp_path);
+
+                    let duration_ms = started_at.elapsed().as_millis();
+                    let stdout = normalize_output(&output.stdout);
+                    let stderr_base = normalize_output(&output.stderr);
+                    let timeout_message = format!(
+                        "El comando excediÃ³ el tiempo mÃ¡ximo permitido de {} segundos y fue cancelado.",
+                        COMMAND_TIMEOUT_MS / 1000
+                    );
+
+                    let stderr = if stderr_base.is_empty() {
+                        timeout_message
+                    } else {
+                        format!("{stderr_base}\n{timeout_message}")
+                    };
+
+                    return Ok((stdout, stderr, -2, duration_ms));
+                }
+
+                thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(&temp_path);
+
+                return Err(format!(
+                    "No se pudo comprobar el estado de powershell.exe: {error}"
+                ));
+            }
+        }
+    }
 }
 
 #[tauri::command]

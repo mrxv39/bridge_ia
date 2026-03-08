@@ -1,151 +1,36 @@
-// src/App.tsx
+﻿// C:\Users\Usuario\Desktop\proyectos\bridge_ia\src\App.tsx
+
 import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 
+import TopBar from "./components/TopBar";
+import CurrentCommandPanel from "./components/CurrentCommandPanel";
+import OutputPanel from "./components/OutputPanel";
+import HistoryPanel from "./components/HistoryPanel";
+
+import type {
+  ClipboardPayload,
+  HistoryItem,
+  RunPowerShellResult,
+} from "./types/bridge";
+
+import {
+  escapeForPowerShellSingleQuotedString,
+  makeId,
+  normalizeClipboardText,
+} from "./utils/clipboard";
+
+import {
+  formatRunResult,
+  getClipboardOutputText,
+  isPowerShellCandidate,
+  normalizeCommand,
+} from "./utils/powershell";
+
 const CLIPBOARD_EVENT_NAME = "clipboard_update";
 const RUN_POWERSHELL_COMMAND = "run_powershell";
-
-type ClipboardPayload = {
-  text: string;
-  length?: number;
-};
-
-type HistoryItem = {
-  id: string;
-  text: string;
-  createdAt: string;
-  isCandidate: boolean;
-  autoExecuted?: boolean;
-  executionStatus?: "idle" | "running" | "success" | "error";
-  executionResult?: string;
-};
-
-type RunPowerShellResult = [string, string, number, number];
-
-function makeId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function normalizeClipboardText(text: string): string {
-  return (text ?? "").replace(/\r\n/g, "\n").trim();
-}
-
-function isLikelyPowerShellErrorOutput(text: string): boolean {
-  const value = normalizeClipboardText(text);
-
-  if (!value) return false;
-
-  const hasDiagnosticMarkers =
-    /CategoryInfo\s*:/i.test(value) ||
-    /FullyQualifiedErrorId\s*:/i.test(value) ||
-    /ParentContainsErrorRecordException/i.test(value) ||
-    /ParserError/i.test(value);
-
-  const hasPowerShellLocation =
-    /^En\s+.+Carácter\s*:/im.test(value) ||
-    /^En\s+.+CarÃ¡cter\s*:/im.test(value) ||
-    /^At\s+.+char\s*:/im.test(value);
-
-  const hasErrorExcerpt = /^\+\s/m.test(value);
-
-  const startsLikeCmdletError =
-    /^[A-Za-z][A-Za-z0-9-]*\s*:\s/m.test(value) && hasDiagnosticMarkers;
-
-  return (
-    startsLikeCmdletError ||
-    (hasPowerShellLocation && hasErrorExcerpt) ||
-    (hasDiagnosticMarkers && hasErrorExcerpt)
-  );
-}
-
-function isPowerShellCandidate(text: string): boolean {
-  const value = normalizeClipboardText(text);
-  if (!value) return false;
-  if (isLikelyPowerShellErrorOutput(value)) return false;
-
-  const patterns: RegExp[] = [
-    /^PS\s*>/i,
-    /^powershell(?:\.exe)?\b/i,
-    /^pwsh(?:\.exe)?\b/i,
-    /^Get-/i,
-    /^Set-/i,
-    /^New-/i,
-    /^Remove-/i,
-    /^Start-/i,
-    /^Stop-/i,
-    /^Copy-/i,
-    /^Move-/i,
-    /^Test-/i,
-    /^Select-/i,
-    /^Where-Object\b/i,
-    /^ForEach-Object\b/i,
-    /^Invoke-/i,
-    /^Write-/i,
-    /^Clear-/i,
-    /^cd\b/i,
-    /^ls\b/i,
-    /^dir\b/i,
-    /^cat\b/i,
-    /^type\b/i,
-    /^ni\b/i,
-    /^gi\b/i,
-    /^gc\b/i,
-    /^sc\b/i,
-    /^mkdir\b/i,
-    /^echo\b/i,
-    /^\$[a-z_][a-z0-9_]*/i,
-    /^\.\//i,
-    /^\.\\/i,
-  ];
-
-  return patterns.some((pattern) => pattern.test(value));
-}
-
-function normalizeCommand(text: string): string {
-  let normalized = text.trim();
-  normalized = normalized.replace(/^PS\s*> ?/gim, "").trim();
-
-  if (normalized.startsWith("```powershell") && normalized.endsWith("```")) {
-    normalized = normalized
-      .replace(/^```powershell/i, "")
-      .replace(/```$/, "")
-      .trim();
-  }
-
-  if (normalized.startsWith("```") && normalized.endsWith("```")) {
-    normalized = normalized.replace(/^```/i, "").replace(/```$/, "").trim();
-  }
-
-  return normalized;
-}
-
-function formatRunResult(result: RunPowerShellResult): string {
-  const [stdout, stderr, exitCode, durationMs] = result;
-  const parts: string[] = [];
-
-  if (stdout?.trim()) parts.push(stdout.trim());
-  if (stderr?.trim()) parts.push(stderr.trim());
-
-  parts.push(`Exit code: ${exitCode}`);
-  parts.push(`Duration ms: ${durationMs}`);
-
-  return parts.join("\n\n").trim();
-}
-
-function getClipboardOutputText(result: RunPowerShellResult): string {
-  const [stdout, stderr] = result;
-
-  if (stdout?.trim()) return stdout.trim();
-  if (stderr?.trim()) return stderr.trim();
-
-  return "";
-}
-
-function escapeForPowerShellSingleQuotedString(text: string): string {
-  return text.replace(/'/g, "''");
-}
 
 export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -358,143 +243,26 @@ export default function App() {
 
   return (
     <main className="app-shell">
-      <header className="topbar">
-        <div>
-          <h1>Bridge IA</h1>
-          <p className="subtitle">Clipboard watcher + PowerShell runner</p>
-        </div>
+      <TopBar autoRun={autoRun} onToggleAutoRun={setAutoRun} />
 
-        <label className="auto-run-toggle">
-          <input
-            type="checkbox"
-            checked={autoRun}
-            onChange={(e) => setAutoRun(e.target.checked)}
-          />
-          <span>Auto run detected clipboard command</span>
-        </label>
-      </header>
+      <CurrentCommandPanel
+        selectedCommand={selectedCommand}
+        isExecutingManual={isExecutingManual}
+        onChangeSelectedCommand={setSelectedCommand}
+        onUse={() => handleUse(selectedCommand)}
+        onExecute={handleExecuteManual}
+      />
 
-      <section className="panel current-command-panel">
-        <div className="panel-header">
-          <h2>Current command</h2>
+      <OutputPanel
+        lastOutput={lastOutput}
+        onCopyOutput={() => writeToClipboard(lastOutput, true)}
+      />
 
-          <div className="panel-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => void handleUse(selectedCommand)}
-              disabled={!selectedCommand.trim()}
-            >
-              Use
-            </button>
-
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => void handleExecuteManual()}
-              disabled={!selectedCommand.trim() || isExecutingManual}
-            >
-              {isExecutingManual ? "Executing..." : "Execute"}
-            </button>
-          </div>
-        </div>
-
-        <textarea
-          className="command-textarea"
-          value={selectedCommand}
-          onChange={(e) => setSelectedCommand(e.target.value)}
-          placeholder="Detected PowerShell command will appear here..."
-        />
-      </section>
-
-      <section className="panel output-panel">
-        <div className="panel-header">
-          <h2>Last output</h2>
-
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void writeToClipboard(lastOutput, true)}
-            disabled={!lastOutput.trim()}
-          >
-            Copy output
-          </button>
-        </div>
-
-        <pre className="output-box">{lastOutput || "No output yet."}</pre>
-      </section>
-
-      <section className="panel history-panel">
-        <div className="panel-header">
-          <h2>History</h2>
-          <span className="history-count">{history.length} items</span>
-        </div>
-
-        <div className="history-list">
-          {history.length === 0 ? (
-            <div className="empty-state">No clipboard items detected yet.</div>
-          ) : (
-            history.map((item) => (
-              <article key={item.id} className="history-item">
-                <div className="history-meta">
-                  <span>{new Date(item.createdAt).toLocaleString()}</span>
-
-                  <div className="history-badges">
-                    {item.isCandidate && (
-                      <span className="badge badge-candidate">PowerShell</span>
-                    )}
-
-                    {item.autoExecuted && (
-                      <span className="badge badge-auto">Auto-run</span>
-                    )}
-
-                    {item.executionStatus === "running" && (
-                      <span className="badge badge-running">Running</span>
-                    )}
-
-                    {item.executionStatus === "success" && (
-                      <span className="badge badge-success">Success</span>
-                    )}
-
-                    {item.executionStatus === "error" && (
-                      <span className="badge badge-error">Error</span>
-                    )}
-                  </div>
-                </div>
-
-                <pre className="history-text">{item.text}</pre>
-
-                <div className="history-actions">
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => void handleUse(item.text)}
-                  >
-                    Use
-                  </button>
-
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => void executeCommandForItem(item.id, item.text)}
-                    disabled={
-                      !item.isCandidate || item.executionStatus === "running"
-                    }
-                  >
-                    {item.executionStatus === "running"
-                      ? "Executing..."
-                      : "Execute"}
-                  </button>
-                </div>
-
-                {!!item.executionResult && (
-                  <pre className="history-result">{item.executionResult}</pre>
-                )}
-              </article>
-            ))
-          )}
-        </div>
-      </section>
+      <HistoryPanel
+        history={history}
+        onUse={handleUse}
+        onExecute={executeCommandForItem}
+      />
     </main>
   );
 }
