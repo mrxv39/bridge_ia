@@ -1,4 +1,6 @@
+# =========================
 # Logs
+# =========================
 logs
 *.log
 npm-debug.log*
@@ -7,18 +9,102 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# =========================
+# Node / npm
+# =========================
 node_modules
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# =========================
+# Build outputs
+# =========================
 dist
 dist-ssr
-*.local
+build
+out
 
-# Editor directories and files
+# =========================
+# Vite
+# =========================
+.vite
+
+# =========================
+# Environment files
+# =========================
+.env
+.env.local
+.env.*.local
+
+# =========================
+# Coverage
+# =========================
+coverage
+*.lcov
+
+# =========================
+# Tauri / Rust
+# =========================
+src-tauri/target
+src-tauri/**/*.rs.bk
+
+# Cargo build artifacts
+target
+**/target
+
+# =========================
+# Rust compiled libraries
+# =========================
+*.rlib
+*.rmeta
+
+# =========================
+# macOS
+# =========================
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# =========================
+# Windows
+# =========================
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# =========================
+# Linux
+# =========================
+*~
+
+# =========================
+# IDE / Editors
+# =========================
+
+# VSCode
 .vscode/*
 !.vscode/extensions.json
+
+# JetBrains
 .idea
-.DS_Store
+*.iml
+
+# Visual Studio
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
-*.sw?
+
+# Vim
+*.swp
+*.swo
+
+# =========================
+# Misc
+# =========================
+*.local
+tmp
+temp
+.cache
